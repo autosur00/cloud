@@ -88,12 +88,12 @@ func (s smoke) request(method, path, body string, want int, into any) error {
 
 func (s smoke) run() error {
 	for _, path := range []string{"/healthz", "/v1/base/health", "/v1/kms/health", "/v1/workflow/health"} {
-		var health map[string]json.RawMessage
+		var health struct{ Status string }
 		if err := s.request("GET", path, "", 200, &health); err != nil {
 			return err
 		}
-		if len(health) == 0 {
-			return fmt.Errorf("%s: empty health response", path)
+		if health.Status != "ok" {
+			return fmt.Errorf("%s: health status %q, want ok", path, health.Status)
 		}
 		fmt.Println("PASS", path)
 	}
@@ -105,8 +105,8 @@ func (s smoke) run() error {
 	if err := s.request("GET", "/v1/openapi.json", "", 200, &spec); err != nil {
 		return err
 	}
-	if !strings.HasPrefix(spec.Version, "3.") || len(spec.Paths) == 0 {
-		return fmt.Errorf("/v1/openapi.json: expected an OpenAPI 3 document with paths")
+	if _, hasBaseHealth := spec.Paths["/v1/base/health"]; !strings.HasPrefix(spec.Version, "3.") || !hasBaseHealth {
+		return fmt.Errorf("/v1/openapi.json: expected an OpenAPI 3 document describing /v1/base/health")
 	}
 	fmt.Println("PASS /v1/openapi.json")
 
@@ -121,15 +121,20 @@ func (s smoke) run() error {
 	if err := s.request("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, 200, &rpc); err != nil {
 		return err
 	}
-	if rpc.Version != "2.0" || rpc.ID != 1 || len(rpc.Error) != 0 || len(rpc.Result.Tools) == 0 {
-		return fmt.Errorf("/mcp tools/list: expected a successful reply with tools")
+	if rpc.Version != "2.0" || rpc.ID != 1 || len(rpc.Error) != 0 {
+		return fmt.Errorf("/mcp tools/list: expected a successful JSON-RPC reply")
 	}
+	foundBase := false
 	for _, tool := range rpc.Result.Tools {
 		if tool.Name == "" {
 			return fmt.Errorf("/mcp tools/list: tool without a name")
 		}
+		foundBase = foundBase || tool.Name == "base"
 	}
-	fmt.Println("PASS /mcp tools/list")
+	if !foundBase {
+		return fmt.Errorf("/mcp tools/list: Base tool missing")
+	}
+	fmt.Println("PASS /mcp tools/list (base)")
 
 	if err := s.baseCRUD(); err != nil {
 		return err

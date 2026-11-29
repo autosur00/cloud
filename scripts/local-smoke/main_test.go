@@ -14,12 +14,16 @@ func TestLocalSmoke(t *testing.T) {
 		name        string
 		failRead    bool
 		failCleanup bool
+		skipCleanup bool
 		wantError   string
 	}{
 		{name: "success"},
 		{name: "read failure", failRead: true, wantError: "read record:"},
 		{name: "cleanup failure", failCleanup: true, wantError: "HTTP 500, want 204"},
 		{name: "read and cleanup failure", failRead: true, failCleanup: true, wantError: "(cleanup:"},
+		{name: "unhealthy Base", skipCleanup: true, wantError: "/v1/base/health: health status"},
+		{name: "missing Base path", skipCleanup: true, wantError: "/v1/openapi.json: expected"},
+		{name: "missing Base tool", skipCleanup: true, wantError: "/mcp tools/list: Base tool missing"},
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -35,12 +39,29 @@ func TestLocalSmoke(t *testing.T) {
 					return
 				}
 				switch {
+				case path == "/v1/base/health" && scenario.name == "unhealthy Base":
+					fmt.Fprint(w, `{"status":"degraded"}`)
 				case path == "/healthz", path == "/v1/base/health", path == "/v1/kms/health", path == "/v1/workflow/health":
 					fmt.Fprint(w, `{"status":"ok"}`)
 				case path == "/v1/openapi.json":
-					fmt.Fprint(w, `{"openapi":"3.1.0","paths":{"/healthz":{}}}`)
-				case path == "/mcp" && r.Method == "POST":
-					fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"base"}]}}`)
+					if scenario.name == "missing Base path" {
+						fmt.Fprint(w, `{"openapi":"3.1.0","paths":{"/healthz":{}}}`)
+					} else {
+						fmt.Fprint(w, `{"openapi":"3.1.0","paths":{"/v1/base/health":{}}}`)
+					}
+				case path == "/mcp" && r.Method == http.MethodPost:
+					http.Redirect(w, r, "/v1/mcp", http.StatusPermanentRedirect)
+				case path == "/v1/mcp" && r.Method == http.MethodPost:
+					var rpc struct{ Method string }
+					if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil || rpc.Method != "tools/list" {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					tool := "base"
+					if scenario.name == "missing Base tool" {
+						tool = "kms"
+					}
+					fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":%q}]}}`, tool)
 				case path == collections && r.Method == "POST":
 					var body struct {
 						Name                                         string
@@ -103,8 +124,8 @@ func TestLocalSmoke(t *testing.T) {
 			} else if err == nil || !strings.Contains(err.Error(), scenario.wantError) {
 				t.Fatalf("run() = %v, want error containing %q", err, scenario.wantError)
 			}
-			if !attemptedCleanup {
-				t.Fatal("temporary collection cleanup was not attempted")
+			if wantCleanup := !scenario.skipCleanup; attemptedCleanup != wantCleanup {
+				t.Fatalf("attempted cleanup = %t, want %t", attemptedCleanup, wantCleanup)
 			}
 		})
 	}
