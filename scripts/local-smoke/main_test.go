@@ -10,9 +10,20 @@ import (
 )
 
 func TestLocalSmoke(t *testing.T) {
-	for _, failRead := range []bool{false, true} {
-		t.Run(fmt.Sprintf("failRead=%t", failRead), func(t *testing.T) {
-			var deletedCollection bool
+	scenarios := []struct {
+		name        string
+		failRead    bool
+		failCleanup bool
+		wantError   string
+	}{
+		{name: "success"},
+		{name: "read failure", failRead: true, wantError: "read record:"},
+		{name: "cleanup failure", failCleanup: true, wantError: "HTTP 500, want 204"},
+		{name: "read and cleanup failure", failRead: true, failCleanup: true, wantError: "(cleanup:"},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			var attemptedCleanup bool
 			collection := ""
 			title := ""
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,21 +35,34 @@ func TestLocalSmoke(t *testing.T) {
 					return
 				}
 				switch {
-				case path == "/healthz", path == "/v1/kms/health", path == "/v1/workflow/health":
+				case path == "/healthz", path == "/v1/base/health", path == "/v1/kms/health", path == "/v1/workflow/health":
 					fmt.Fprint(w, `{"status":"ok"}`)
 				case path == "/v1/openapi.json":
 					fmt.Fprint(w, `{"openapi":"3.1.0","paths":{"/healthz":{}}}`)
 				case path == "/mcp" && r.Method == "POST":
 					fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"base"}]}}`)
 				case path == collections && r.Method == "POST":
-					var body struct{ Name string }
+					var body struct {
+						Name                                         string
+						CreateRule, ViewRule, UpdateRule, DeleteRule string
+					}
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name == "" {
+						w.WriteHeader(400)
+						return
+					}
+					const rule = `@request.auth.id != ""`
+					if body.CreateRule != rule || body.ViewRule != rule || body.UpdateRule != rule || body.DeleteRule != rule {
+						t.Error("collection must allow authenticated record CRUD")
 						w.WriteHeader(400)
 						return
 					}
 					collection = collections + "/" + body.Name
 				case path == collection && r.Method == "DELETE":
-					deletedCollection = true
+					attemptedCleanup = true
+					if scenario.failCleanup {
+						w.WriteHeader(500)
+						return
+					}
 					w.WriteHeader(204)
 				case path == collection+"/records" && r.Method == "POST":
 					title = "original"
@@ -48,7 +72,7 @@ func TestLocalSmoke(t *testing.T) {
 					case "GET":
 						if title == "" {
 							w.WriteHeader(404)
-						} else if failRead {
+						} else if scenario.failRead {
 							fmt.Fprint(w, `{"id":"test-record","title":"wrong"}`)
 						} else {
 							fmt.Fprintf(w, `{"id":"test-record","title":%q}`, title)
@@ -71,11 +95,16 @@ func TestLocalSmoke(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := smoke{base: base, client: server.Client(), token: "fixture"}
-			if err := s.run(); (err != nil) != failRead {
-				t.Fatalf("run() = %v, want error: %t", err, failRead)
+			err = s.run()
+			if scenario.wantError == "" {
+				if err != nil {
+					t.Fatalf("run(): %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), scenario.wantError) {
+				t.Fatalf("run() = %v, want error containing %q", err, scenario.wantError)
 			}
-			if !deletedCollection {
-				t.Fatal("temporary collection was not removed")
+			if !attemptedCleanup {
+				t.Fatal("temporary collection cleanup was not attempted")
 			}
 		})
 	}

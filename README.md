@@ -48,6 +48,9 @@ This builds `./bin/cloud` and core plugins, writes a random key to `.dev/master.
 gitignored) the first time, and serves <http://127.0.0.1:8080> with its data in
 `.dev/data` (`make dev-stop` stops it).
 
+To exercise the running APIs and verify Base record CRUD, see the
+[loopback smoke test](scripts/local-smoke/README.md).
+
 Stores are encrypted at rest with SQLCipher via the pure-Go SQLite backend.
 `Makefile` defaults to `CGO_ENABLED=0` so `make boot` works out of the box with
 no external C dependencies. Keep `.dev/master.key`: the stores open only with

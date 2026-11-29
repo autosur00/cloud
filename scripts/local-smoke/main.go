@@ -87,7 +87,7 @@ func (s smoke) request(method, path, body string, want int, into any) error {
 }
 
 func (s smoke) run() error {
-	for _, path := range []string{"/healthz", "/v1/kms/health", "/v1/workflow/health"} {
+	for _, path := range []string{"/healthz", "/v1/base/health", "/v1/kms/health", "/v1/workflow/health"} {
 		var health map[string]json.RawMessage
 		if err := s.request("GET", path, "", 200, &health); err != nil {
 			return err
@@ -141,7 +141,18 @@ func (s smoke) run() error {
 func (s smoke) baseCRUD() (err error) {
 	const collections = "/v1/base/collections"
 	name := fmt.Sprintf("local_smoke_%d", time.Now().UnixNano())
-	body := fmt.Sprintf(`{"name":%q,"type":"base","fields":[{"name":"title","type":"text","required":true}]}`, name)
+	// An IAM org admin can manage the schema, but its record requests still
+	// have to satisfy the collection's access rules.
+	const signedIn = `@request.auth.id != ""`
+	body := fmt.Sprintf(`{
+		"name": %q,
+		"type": "base",
+		"fields": [{"name":"title","type":"text","required":true}],
+		"createRule": %[2]q,
+		"viewRule": %[2]q,
+		"updateRule": %[2]q,
+		"deleteRule": %[2]q
+	}`, name, signedIn)
 	if err := s.request("POST", collections, body, 200, nil); err != nil {
 		return err
 	}
