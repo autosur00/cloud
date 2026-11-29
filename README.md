@@ -73,6 +73,37 @@ curl 127.0.0.1:8080/v1                  # the capabilities this process serves
 curl 127.0.0.1:8080/v1/openapi.json     # every route this process serves
 ```
 
+### Local API smoke test
+
+From a fresh checkout with Go dependencies already cached if the machine is
+offline, build and start the host and the three plugins the smoke test exercises:
+
+```bash
+CLOUD_BASE_EMBED=1 make boot BOOT_APPS='base kms workflow'
+go run ./scripts/smoke-local
+make dev-stop
+```
+
+`make dev` launches the coding session. `make boot` runs the standalone Cloud
+server. The smoke command checks host, Base, KMS, and workflow health, verifies
+that the OpenAPI document describes Base, and checks that `/mcp` lists the Base
+tool. The durable workflow API is now under `/v1/workflow`.
+
+To check Base record create, update, read, and delete, run the probe against a
+disposable collection with a writable `title` text field. Set
+`SMOKE_BASE_TOKEN` in the environment to a token accepted by your local
+Cloud issuer for the collection's organization, and grant that caller the four
+record permissions on the collection. Configure the issuer before starting
+Cloud. The probe cleans up the record that it creates.
+
+```bash
+go run ./scripts/smoke-local -collection smoke_notes
+```
+
+Use `-base http://127.0.0.1:18080` for a different loopback listener. The smoke
+command uses only the Go standard library and connects directly to the local
+origin.
+
 ### Listeners
 
 | env | default | serves |
