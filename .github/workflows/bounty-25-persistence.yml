@@ -1,0 +1,104 @@
+name: Bounty 25 Base persistence
+on:
+  push:
+    branches: [verify/bounty-25-base-persistence]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: bounty25persistence
+      HANZO_CLOUD_IMAGE: ghcr.io/hanzoai/cloud-oss@sha256:f9695fc34731404d98913fe652f13ea5b67ed6baf21fc8a170345fe10a7da99f
+      HANZO_IAM_ISSUER: http://127.0.0.1:18765
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Write through Base and read the same record after restart
+        run: |
+          set -euo pipefail
+          cat >/tmp/bounty25-override.yml <<'YAML'
+          services:
+            cloud:
+              network_mode: host
+              ports: !reset []
+              environment:
+                CLOUD_LISTEN: "127.0.0.1:8080"
+                CLOUD_BASE_EMBED: "1"
+                CLOUD_OIDC_DISCOVERY: "http://127.0.0.1:18765/.well-known/openid-configuration"
+                CLOUD_AUDIT_DISABLED: "true"
+                CLOUD_KMS_MASTER_KEY_REF: ${CLOUD_KMS_MASTER_KEY_REF}
+          YAML
+          export CLOUD_KMS_MASTER_KEY_REF="$(openssl rand -base64 32)"
+          python3 -m venv /tmp/bounty25-venv
+          /tmp/bounty25-venv/bin/pip -q install 'PyJWT[crypto]==2.10.1'
+          cat >/tmp/bounty25-oidc.py <<'PY'
+          import http.server, json, os, pathlib, time
+          import jwt
+          from cryptography.hazmat.primitives.asymmetric import rsa
+          from jwt.algorithms import RSAAlgorithm
+          issuer = os.environ["HANZO_IAM_ISSUER"]
+          key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+          jwk = json.loads(RSAAlgorithm.to_jwk(key.public_key()))
+          jwk.update(kid="bounty25", alg="RS256", use="sig")
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  if self.path == "/.well-known/openid-configuration":
+                      body = {"issuer": issuer, "jwks_uri": issuer + "/jwks"}
+                  elif self.path == "/jwks":
+                      body = {"keys": [jwk]}
+                  else:
+                      self.send_error(404)
+                      return
+                  self.send_response(200)
+                  self.send_header("Content-Type", "application/json")
+                  self.end_headers()
+                  self.wfile.write(json.dumps(body).encode())
+          now = int(time.time())
+          token = jwt.encode({"iss": issuer, "sub": "bounty25-user",
+              "owner": "bounty25", "email": "bounty25@example.test", "isAdmin": True,
+              "orgs": [{"org": "bounty25", "role": "admin"}],
+              "aud": "bounty25-fixture", "iat": now, "exp": now + 1800},
+              key, algorithm="RS256", headers={"kid":"bounty25"})
+          pathlib.Path("/tmp/bounty25-token").write_text(token)
+          http.server.ThreadingHTTPServer(("127.0.0.1", 18765), Handler).serve_forever()
+          PY
+          umask 077
+          /tmp/bounty25-venv/bin/python /tmp/bounty25-oidc.py &
+          oidc_pid=$!
+          compose=(docker compose -f deploy/compose.yml -f /tmp/bounty25-override.yml)
+          cleanup() {
+            "${compose[@]}" logs --tail 80 || true
+            "${compose[@]}" down -v || true
+            kill "$oidc_pid" || true
+          }
+          trap cleanup EXIT
+          curl --retry 10 --retry-connrefused -fsS "$HANZO_IAM_ISSUER/.well-known/openid-configuration" >/dev/null
+          "${compose[@]}" config --quiet
+          "${compose[@]}" up -d --wait --wait-timeout 240
+          base=http://127.0.0.1:8080/v1/base
+          auth=(-H "Authorization: Bearer $(cat /tmp/bounty25-token)")
+          curl -fsS "$base/health"
+          curl --fail-with-body -sS "${auth[@]}" -H 'Content-Type: application/json' \
+            -d '{"name":"bounty_persistence","type":"base","listRule":"","viewRule":"","createRule":"","fields":[{"name":"title","type":"text","required":true}]}' \
+            "$base/collections" | jq -e '.name == "bounty_persistence"'
+          marker="persistence-${GITHUB_RUN_ID}"
+          records="$base/collections/bounty_persistence/records"
+          record=$(curl --fail-with-body -sS "${auth[@]}" -H 'Content-Type: application/json' \
+            -d "$(jq -nc --arg title "$marker" '{title:$title}')" "$records")
+          id=$(jq -er '.id' <<<"$record")
+          volume=$(docker inspect hanzo-cloud --format '{{range .Mounts}}{{if eq .Destination "/var/lib/cloud"}}{{.Name}}{{end}}{{end}}')
+          test -n "$volume"
+          read_record() {
+            curl --fail-with-body -sS "${auth[@]}" "$records/$id" |
+              jq -e --arg id "$id" --arg title "$marker" 'select(.id == $id and .title == $title) | {id,title}'
+          }
+          echo "Before restart (volume $volume):"
+          read_record
+          "${compose[@]}" restart cloud
+          curl --retry 20 --retry-delay 2 --retry-connrefused -fsS "$base/health"
+          test "$volume" = "$(docker inspect hanzo-cloud --format '{{range .Mounts}}{{if eq .Destination "/var/lib/cloud"}}{{.Name}}{{end}}{{end}}')"
+          echo "After restart (volume $volume):"
+          read_record
