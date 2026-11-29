@@ -33,6 +33,13 @@ whose record rules require an authenticated caller, and attempts to remove the
 collection on exit. Any failed check or failed cleanup exits with a nonzero
 status.
 
+On the current split-plugin OSS Cloud image, Base writes require an audit
+service that the image does not include. Base collection creation therefore
+returns HTTP 503. The disposable dev setting `CLOUD_AUDIT_DISABLED=true` lets
+you exercise Base separately, and KMS readiness returns HTTP 503 in that mode
+because KMS requires an audit recorder. Running the full probe against one
+instance requires a working audit backend.
+
 Run the offline HTTP fixture tests and the repository test suite with:
 
 ```sh
