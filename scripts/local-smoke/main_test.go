@@ -52,8 +52,11 @@ func TestLocalSmoke(t *testing.T) {
 				case path == "/mcp" && r.Method == http.MethodPost:
 					http.Redirect(w, r, "/v1/mcp", http.StatusPermanentRedirect)
 				case path == "/v1/mcp" && r.Method == http.MethodPost:
-					var rpc struct{ Method string }
-					if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil || rpc.Method != "tools/list" {
+					var rpc struct {
+						ID     int
+						Method string
+					}
+					if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil || rpc.ID != 1 || rpc.Method != "tools/list" {
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}

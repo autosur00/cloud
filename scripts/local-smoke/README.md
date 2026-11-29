@@ -4,13 +4,16 @@ The probe uses the Go standard library and sends requests directly to a literal
 loopback address. It checks host, Base, KMS and Workflow health, the Base health
 entry in the OpenAPI 3 document, the Base tool in MCP `tools/list`, and Base
 record CRUD. Cloud exposes its durable task engine under `/v1/workflow`.
+The probe starts at `/mcp` and follows the host's same-address redirect to
+`/v1/mcp`.
 
 Use a fresh Cloud checkout and a disposable organization in a local IAM issuer.
 Follow the repository's [local IAM setup](../../README.md#iam-and-kms) and obtain a
 token for an administrator or owner of that organization. Export it as
 `SMOKE_TOKEN`. Set `CLOUD_IAM_ISSUER` to the token issuer and
-`CLOUD_OIDC_DISCOVERY` to the local provider's discovery document URL so both
-the Cloud host and Base can verify the token over loopback.
+`CLOUD_OIDC_DISCOVERY` to the local provider's discovery document URL (for example,
+`http://127.0.0.1:8000/.well-known/openid-configuration`) so Cloud and
+Base can verify the token over loopback.
 
 With Go 1.27.1 and the project's Go modules already in the local module cache,
 run the commands below. Populate the cache with `go mod download` while online.

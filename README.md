@@ -159,12 +159,13 @@ curl 127.0.0.1:8080/v1/base/collections/notes
 
 ### MCP
 
-`/mcp` speaks JSON-RPC 2.0 and exposes every typed op as a tool. It is built
-from the same registry as the REST routes, so a tool cannot drift from the
-endpoint it calls.
+The Cloud host serves JSON-RPC 2.0 at `/v1/mcp` and redirects `/mcp` there
+with HTTP 308. Tools are projected from the same operation registry as the
+REST routes.
 
 ```bash
-curl -X POST localhost:8080/mcp \
+curl -fsS http://127.0.0.1:8080/v1/mcp \
+  -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
